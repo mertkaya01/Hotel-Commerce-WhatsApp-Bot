@@ -15,6 +15,8 @@ const STATES = {
   RESULTS: 'RESULTS',       // liste gösterildi: numara(detay) / "daha"(sayfa) bekleniyor
   SELECT_ROOM: 'SELECT_ROOM', // otel detayı gösterildi: oda numarası bekleniyor
   CONFIRM_RESERVATION: 'CONFIRM_RESERVATION', // rezervasyon onayı bekleniyor (evet/hayır)
+  AWAIT_PAIR_EMAIL: 'AWAIT_PAIR_EMAIL', // "bağlan" sonrası e-posta bekleniyor
+  AWAIT_PAIR_CODE: 'AWAIT_PAIR_CODE', // e-postaya giden 6 haneli kod bekleniyor
   DONE: 'DONE',             // arama bitti (sonuç yok/hata) - yeni arama bekleniyor
 };
 

@@ -1,7 +1,7 @@
 // ============================================================
 //  RESERVATION SERVICE KATMANI - "Rezervasyon beyni"
-//  authService'ten JWT alır, Client ile korumalı endpoint'leri çağırır,
-//  sonucu YORUMLAR. Token yenileme (401) tek yerde: withAuth.
+//  Kullanıcının pairing token'ıyla korumalı endpoint'leri çağırır,
+//  sonucu YORUMLAR. Token yönetimi tek yerde: withUserAuth.
 // ============================================================
 
 const {
@@ -9,19 +9,25 @@ const {
   getMyReservations: getMyReservationsClient,
   cancelReservation: cancelReservationClient,
 } = require('../clients/reservationClient');
-const { getToken, clearToken } = require('./authService');
+const { getUserToken, unpair } = require('./authService');
 
-// Korumalı bir çağrıyı token ile yapar; 401 gelirse token'ı BİR KEZ yenileyip
-// tekrar dener. Böylece token süresi dolarsa bot kendini toparlar.
-async function withAuth(fn) {
-  let token = await getToken();
+// Kullanıcının token'ıyla korumalı bir çağrı yapar.
+// Bağlı değilse -> NOT_PAIRED. Token expired (401) -> bağlantıyı düşürür, TOKEN_EXPIRED.
+async function withUserAuth(userId, fn) {
+  const token = getUserToken(userId);
+  if (!token) {
+    const e = new Error('NOT_PAIRED');
+    e.code = 'NOT_PAIRED';
+    throw e;
+  }
   try {
     return await fn(token);
   } catch (err) {
     if (err.response && err.response.status === 401) {
-      clearToken();
-      token = await getToken(true);
-      return await fn(token);
+      unpair(userId); // token geçersiz -> yeniden pairing gerekli
+      const e = new Error('TOKEN_EXPIRED');
+      e.code = 'TOKEN_EXPIRED';
+      throw e;
     }
     throw err;
   }
@@ -29,7 +35,8 @@ async function withAuth(fn) {
 
 // Hata objesini Handler'ın anlayacağı sade sonuca çevirir.
 function mapError(err) {
-  if (err.code === 'AUTH_CONFIG_MISSING') return { ok: false, error: 'AUTH_CONFIG_MISSING' };
+  if (err.code === 'NOT_PAIRED') return { ok: false, error: 'NOT_PAIRED' };
+  if (err.code === 'TOKEN_EXPIRED') return { ok: false, error: 'TOKEN_EXPIRED' };
   const status = err.response && err.response.status;
   if (status === 400 || status === 409) {
     const data = err.response.data || {};
@@ -41,29 +48,29 @@ function mapError(err) {
 }
 
 // payload: { roomId, checkIn, checkOut }
-async function reserve(payload) {
+async function reserve(userId, payload) {
   try {
-    const reservation = await withAuth((t) => createReservation(t, payload));
+    const reservation = await withUserAuth(userId, (t) => createReservation(t, payload));
     return { ok: true, reservation };
   } catch (err) {
     return mapError(err);
   }
 }
 
-// Giriş yapan (test) hesabın rezervasyonları.
-async function getMyReservations() {
+// Kullanıcının kendi rezervasyonları.
+async function getMyReservations(userId) {
   try {
-    const reservations = await withAuth((t) => getMyReservationsClient(t));
+    const reservations = await withUserAuth(userId, (t) => getMyReservationsClient(t));
     return { ok: true, reservations: reservations || [] };
   } catch (err) {
     return mapError(err);
   }
 }
 
-// id'li rezervasyonu iptal eder.
-async function cancelReservation(id) {
+// Kullanıcının id'li rezervasyonunu iptal eder.
+async function cancelReservation(userId, id) {
   try {
-    await withAuth((t) => cancelReservationClient(t, id));
+    await withUserAuth(userId, (t) => cancelReservationClient(t, id));
     return { ok: true };
   } catch (err) {
     return mapError(err);

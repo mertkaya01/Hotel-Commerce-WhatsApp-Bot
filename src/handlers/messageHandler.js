@@ -23,6 +23,7 @@ const {
   cancelReservation,
 } = require('../services/reservationService');
 const { asciiFold } = require('../utils/turkish');
+const { requestCode, verifyCode, isPaired } = require('../services/authService');
 
 // Giriş tarihi + gece sayısından çıkış tarihini türetir (ISO: YYYY-AA-GG).
 // Kullanıcı çıkışı hiç yazmadı; biz TEMİZ/tipli veriden hesaplıyoruz.
@@ -169,24 +170,68 @@ function formatReservation(r) {
   );
 }
 
-// "Rezervasyonlarım" listesini biçimlendirir.
+// Basit e-posta format kontrolü.
+function gecerliEmail(s) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(s || '').trim());
+}
+
+// --- Pairing / menü metinleri ---
+function baglanTalimat() {
+  return (
+    '🔗 *Hesap bağlama*\n\n' +
+    'Rezervasyon kendi hesabınla yapılır. Bağlamak için:\n' +
+    '1) Otel sitesine üye olduğun *e-posta adresini* buraya yaz.\n' +
+    '2) O adrese 6 haneli bir kod göndereceğim.\n' +
+    '3) Gelen kodu bana yaz — tamam!\n\n' +
+    'Şimdi *e-posta adresini* yaz (vazgeçmek için *iptal*).'
+  );
+}
+function pairPromptMetni() {
+  return '🔒 Bu işlem için hesabını bağlaman gerekiyor.\n\nBaşlamak için *bağlan* yaz.';
+}
+function tokenExpiredMetni() {
+  return '⏰ Bağlantının süresi doldu. Lütfen tekrar *bağlan* yaz.';
+}
+function menuMetni() {
+  return (
+    '🤖 *Komutlar*\n\n' +
+    '🔎 *merhaba* — otel araması başlat\n' +
+    '🔗 *bağlan* — hesabını bağla (rezervasyon için)\n' +
+    '📋 *rezervasyonlarım* — rezervasyonlarını gör\n' +
+    '❌ *iptal <No>* — bir rezervasyonu iptal et\n' +
+    '🔄 *iptal* / *baştan* — mevcut aramayı sıfırla\n' +
+    '❓ *menü* — bu listeyi göster'
+  );
+}
+
+// "Rezervasyonlarım" listesini biçimlendirir (aktifler; iptal edilenler gizli).
 function formatReservationList(sonuc) {
-  if (!sonuc.ok) return '⚠️ Rezervasyonlar alınamadı, biraz sonra tekrar dener misin?';
+  if (!sonuc.ok) {
+    if (sonuc.error === 'NOT_PAIRED') return pairPromptMetni();
+    if (sonuc.error === 'TOKEN_EXPIRED') return tokenExpiredMetni();
+    return '⚠️ Rezervasyonlar alınamadı, biraz sonra tekrar dener misin?';
+  }
   const list = sonuc.reservations || [];
-  if (list.length === 0) return '📭 Henüz rezervasyonun yok.\nAramak için *merhaba* yaz.';
-  const satir = list
+  const aktif = list.filter((r) => String(r.status).toUpperCase() !== 'CANCELLED');
+  if (aktif.length === 0) {
+    const gecmis = list.length - aktif.length;
+    return `📭 Aktif rezervasyonun yok.${gecmis ? ` (${gecmis} iptal edilmiş kayıt)` : ''}\nAramak için *merhaba* yaz.`;
+  }
+  const satir = aktif
     .map(
       (r) =>
         `🧾 *No ${r.id}* · ${r.hotelName}\n` +
         `   ${r.roomType} · ${r.checkIn}→${r.checkOut} (${r.nights} gece) · ${r.totalPrice} TL · ${r.status}`,
     )
     .join('\n');
-  return `📋 *Rezervasyonların:*\n\n${satir}\n\nİptal için: *iptal <No>* (ör. iptal ${list[0].id})`;
+  return `📋 *Rezervasyonların:*\n\n${satir}\n\nİptal için: *iptal <No>* (ör. iptal ${aktif[0].id})`;
 }
 
 // İptal sonucunu biçimlendirir.
 function formatCancel(sonuc, id) {
   if (sonuc.ok) return `✅ Rezervasyon *No ${id}* iptal edildi.`;
+  if (sonuc.error === 'NOT_PAIRED') return pairPromptMetni();
+  if (sonuc.error === 'TOKEN_EXPIRED') return tokenExpiredMetni();
   if (sonuc.error === 'NOT_FOUND') {
     return `😕 *No ${id}* bulunamadı (zaten iptal edilmiş ya da sana ait olmayabilir).`;
   }
@@ -228,15 +273,29 @@ async function handleMessage(userId, text) {
     return '🔄 Arama sıfırlandı. Yeni arama için *merhaba* yaz.';
   }
 
-  // 3.5) GLOBAL REZERVASYON KOMUTLARI: her durakta çalışır (state'i bozmaz).
-  //      Not: bare "iptal" yukarıda RESET; "iptal <No>" ise rezervasyon iptali.
-  if (['rezervasyonlarim', 'rezervasyonlar', 'kayitlarim'].includes(asciiFold(lower))) {
-    return formatReservationList(await getMyReservations());
+  // 3.5) GLOBAL KOMUTLAR: her durakta çalışır (state'i bozmaz).
+  if (['menu', 'yardim', 'komutlar'].includes(asciiFold(lower))) {
+    return menuMetni();
   }
+  // Hesap bağlama başlat -> e-posta bekle
+  if (['baglan', 'giris', 'hesap'].includes(asciiFold(lower))) {
+    const pairingDurakta =
+      session.step === STATES.AWAIT_PAIR_EMAIL || session.step === STATES.AWAIT_PAIR_CODE;
+    if (!pairingDurakta) session.resumeStep = session.step;
+    session.step = STATES.AWAIT_PAIR_EMAIL;
+    return baglanTalimat();
+  }
+  // Rezervasyonları görüntüle (bağlı değilse önce bağlan)
+  if (['rezervasyonlarim', 'rezervasyonlar', 'kayitlarim'].includes(asciiFold(lower))) {
+    if (!isPaired(userId)) return pairPromptMetni();
+    return formatReservationList(await getMyReservations(userId));
+  }
+  // "iptal <No>" -> rezervasyon iptali (bare "iptal" yukarıda RESET idi)
   const iptalMatch = asciiFold(lower).match(/^iptal\s+(\d+)$/);
   if (iptalMatch) {
+    if (!isPaired(userId)) return pairPromptMetni();
     const id = Number(iptalMatch[1]);
-    return formatCancel(await cancelReservation(id), id);
+    return formatCancel(await cancelReservation(userId, id), id);
   }
 
   // 4) Kullanıcının BULUNDUĞU duraga göre davran (FSM'in kalbi)
@@ -427,17 +486,26 @@ async function handleMessage(userId, text) {
         return 'İptal ettim. Oda seçimine döndük.\n👉 *oda numarası* yaz ya da *liste*.';
       }
       if (['evet', 'onayla', 'tamam'].includes(asciiFold(lower))) {
+        // Rezervasyon için hesap BAĞLI olmalı; değilse pairing'e yönlendir (dönüş: CONFIRM)
+        if (!isPaired(userId)) {
+          session.resumeStep = STATES.CONFIRM_RESERVATION;
+          session.step = STATES.AWAIT_PAIR_EMAIL;
+          return `🔒 Rezervasyon için önce hesabını bağlamalısın.\n\n${baglanTalimat()}`;
+        }
+
         // Kesin onay alındı -> GERÇEK rezervasyon (WRITE).
         const checkOut = cikisTarihiHesapla(session.data.checkIn, session.data.nights);
-        const sonuc = await reserve({
+        const sonuc = await reserve(userId, {
           roomId: session.selectedRoom.id,
           checkIn: session.data.checkIn,
           checkOut,
         });
 
         if (!sonuc.ok) {
-          if (sonuc.error === 'AUTH_CONFIG_MISSING') {
-            return '⚠️ Test hesabı ayarlı değil (.env → RES_TEST_EMAIL / RES_TEST_PASSWORD).';
+          if (sonuc.error === 'NOT_PAIRED' || sonuc.error === 'TOKEN_EXPIRED') {
+            session.resumeStep = STATES.CONFIRM_RESERVATION;
+            session.step = STATES.AWAIT_PAIR_EMAIL;
+            return `🔒 Bağlantın gerekiyor (süresi dolmuş olabilir).\n\n${baglanTalimat()}`;
           }
           if (sonuc.error === 'NOT_AVAILABLE') {
             return `😕 Bu oda bu tarihlerde uygun değil${sonuc.message ? ` (${sonuc.message})` : ''}.\nBaşka oda için *hayır*, yeni arama için *merhaba* yaz.`;
@@ -449,6 +517,50 @@ async function handleMessage(userId, text) {
         return formatReservation(sonuc.reservation);
       }
       return 'Onaylamak için *evet*, vazgeçmek için *hayır* yaz.';
+    }
+
+    // -- Bağlan sonrası: e-posta bekleniyor --
+    case STATES.AWAIT_PAIR_EMAIL: {
+      if (!gecerliEmail(input)) {
+        return '📧 Geçerli bir *e-posta adresi* yaz (üye olduğun adres). Vazgeçmek için *iptal*.';
+      }
+      const email = input.trim().toLowerCase();
+      session.pairEmail = email;
+      try {
+        await requestCode(email);
+      } catch (err) {
+        console.error('🔴 Kod isteği hatası:', err.message);
+        return '⚠️ Kod gönderilemedi, biraz sonra tekrar dene (ya da *iptal*).';
+      }
+      session.step = STATES.AWAIT_PAIR_CODE;
+      return `📧 *${email}* adresine 6 haneli bir kod gönderdim (kayıtlıysa).\nGelen kutunu (ve spam'i) kontrol et, kodu buraya yaz. (İptal: *iptal*)`;
+    }
+
+    // -- E-postaya giden 6 haneli kod bekleniyor --
+    case STATES.AWAIT_PAIR_CODE: {
+      const kod = input.replace(/\s+/g, '');
+      if (!/^\d{6}$/.test(kod)) {
+        return '🔢 E-postana gelen *6 haneli* kodu yaz. Yeni kod için *bağlan*, vazgeçmek için *iptal*.';
+      }
+      try {
+        const { email } = await verifyCode(userId, session.pairEmail, kod);
+        const resume = session.resumeStep;
+        session.resumeStep = null;
+        // Rezervasyon onayına dönüyorsak onay ekranını tekrar göster
+        if (resume === STATES.CONFIRM_RESERVATION && session.selectedRoom) {
+          session.step = STATES.CONFIRM_RESERVATION;
+          return `✅ Bağlandın: *${email}* 🎉\n\n${formatConfirm(session)}`;
+        }
+        session.step = resume || STATES.IDLE;
+        return `✅ Bağlandın: *${email}* 🎉\nArtık rezervasyon yapabilirsin. Aramak için *merhaba* yaz.`;
+      } catch (err) {
+        const status = err.response && err.response.status;
+        if (status === 400 || status === 404) {
+          return '❌ Kod geçersiz ya da süresi dolmuş. Yeni kod için *bağlan* yaz (ya da *iptal*).';
+        }
+        console.error('🔴 Doğrulama hatası:', err.message);
+        return '⚠️ Bağlantı sırasında hata oldu, tekrar dener misin? (ya da *iptal*)';
+      }
     }
 
     // -- Arama bitti (sonuç yok/hata): yeni arama isteğini karşıla --

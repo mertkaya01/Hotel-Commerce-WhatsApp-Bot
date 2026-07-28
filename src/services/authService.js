@@ -1,34 +1,45 @@
 // ============================================================
-//  AUTH SERVICE KATMANI - "Kimlik beyni"
-//  .env'deki test hesabıyla login olur, JWT'yi ÖNBELLEKLER ve döndürür.
-//  NEDEN önbellek? Her rezervasyonda tekrar login olmak yavaş ve gereksiz;
-//  token'ı bir kez alıp saklarız, gerekince (401) yenileriz.
+//  AUTH SERVICE KATMANI - Kullanıcı-başına oturum (pairing)
+//  Her WhatsApp kullanıcısı, web'de ürettiği pairing kodunu bota yazar;
+//  bot bunu o kullanıcıya ÖZEL bir JWT'ye çevirip bellekte saklar.
+//  Böylece herkes KENDİ hesabıyla rezervasyon yapar (test hesabı DEĞİL).
 // ============================================================
 
-const { login } = require('../clients/authClient');
-const { RES_TEST_EMAIL, RES_TEST_PASSWORD } = require('../config/apiConfig');
+const { requestWaCode, verifyWaCode } = require('../clients/authClient');
 
-let cachedToken = null; // bellekte tutulan JWT
+// userId (WhatsApp id) -> { token(JWT), email }
+const sessions = new Map();
 
-// Geçerli bir JWT döndürür. forceRefresh=true ise yeniden login olur.
-async function getToken(forceRefresh = false) {
-  if (cachedToken && !forceRefresh) return cachedToken;
-
-  if (!RES_TEST_EMAIL || !RES_TEST_PASSWORD) {
-    // Config eksikse net hata ver (sessizce başarısız olma).
-    const err = new Error('RES_TEST_EMAIL / RES_TEST_PASSWORD .env içinde tanımlı değil.');
-    err.code = 'AUTH_CONFIG_MISSING';
-    throw err;
-  }
-
-  const auth = await login(RES_TEST_EMAIL, RES_TEST_PASSWORD);
-  cachedToken = auth.token;
-  return cachedToken;
+// 1) E-postaya kod gönder (kayıtlıysa). Bir şey saklamaz.
+async function requestCode(email) {
+  await requestWaCode(email);
 }
 
-// Önbelleği temizler (ör. 401 sonrası bir sonraki çağrı yeniden login olsun).
-function clearToken() {
-  cachedToken = null;
+// 2) Kodu doğrula: geçerliyse kullanıcının token'ını saklar.
+// Başarısızsa (geçersiz/expired kod) authClient hata fırlatır (400).
+async function verifyCode(userId, email, code) {
+  const auth = await verifyWaCode(email, code);
+  sessions.set(userId, { token: auth.token, email: auth.email });
+  return { email: auth.email };
 }
 
-module.exports = { getToken, clearToken };
+function getUserToken(userId) {
+  const s = sessions.get(userId);
+  return s ? s.token : null;
+}
+
+function getUserEmail(userId) {
+  const s = sessions.get(userId);
+  return s ? s.email : null;
+}
+
+function isPaired(userId) {
+  return sessions.has(userId);
+}
+
+// Token geçersizleşince (401) ya da kullanıcı "çıkış" deyince bağlantıyı kaldırır.
+function unpair(userId) {
+  sessions.delete(userId);
+}
+
+module.exports = { requestCode, verifyCode, getUserToken, getUserEmail, isPaired, unpair };

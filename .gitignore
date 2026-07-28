@@ -10,3 +10,4 @@ node_modules/
 
 # Loglar
 *.log
+logs/

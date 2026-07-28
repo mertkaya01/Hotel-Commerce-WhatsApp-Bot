@@ -11,7 +11,11 @@
       "Bash(node --check src/clients/authClient.js)",
       "Bash(node --check src/services/authService.js)",
       "Bash(node --check src/clients/reservationClient.js)",
-      "Bash(node --check src/services/reservationService.js)"
+      "Bash(node --check src/services/reservationService.js)",
+      "Bash(git -C 'C:\\\\Users\\\\MERT\\\\Desktop\\\\ClaudeProject\\\\HotelReservationWhatsAppBot' log --oneline -1)",
+      "Bash(git -C 'C:\\\\Users\\\\MERT\\\\Desktop\\\\STAJ' log --oneline -3)",
+      "Bash(git -C 'C:\\\\Users\\\\MERT\\\\Desktop\\\\STAJ' ls-files)",
+      "Bash(gh auth *)"
     ]
   }
 }

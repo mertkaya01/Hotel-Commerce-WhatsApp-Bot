@@ -20,4 +20,16 @@ async function login(email, password) {
   return response.data;
 }
 
-module.exports = { login };
+// POST /api/auth/wa-link/request { email } -> e-postaya 6 haneli kod yollar (kayıtlıysa)
+async function requestWaCode(email) {
+  const response = await http.post('/api/auth/wa-link/request', { email });
+  return response.data;
+}
+
+// POST /api/auth/wa-link/verify { email, code } -> AuthResponse (o kullanıcının JWT'si)
+async function verifyWaCode(email, code) {
+  const response = await http.post('/api/auth/wa-link/verify', { email, code });
+  return response.data;
+}
+
+module.exports = { login, requestWaCode, verifyWaCode };
