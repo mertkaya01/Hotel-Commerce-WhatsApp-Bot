@@ -17,6 +17,11 @@ const {
   validateNights,
 } = require('../validators/criteriaValidators');
 const { searchByCriteria, getHotelDetail } = require('../services/hotelSearchService');
+const {
+  reserve,
+  getMyReservations,
+  cancelReservation,
+} = require('../services/reservationService');
 const { asciiFold } = require('../utils/turkish');
 
 // Giriş tarihi + gece sayısından çıkış tarihini türetir (ISO: YYYY-AA-GG).
@@ -123,7 +128,8 @@ function parseFilter(lower) {
   return null;
 }
 
-// Tek otelin detayını + odalarını biçimlendirir.
+// Tek otelin detayını + NUMARALI odalarını biçimlendirir (oda seçimi için).
+// rooms: gösterilecek (sıralı/kısaltılmış) oda listesi — numaralar bununla eşleşir.
 function formatDetail(detail, rooms, guests) {
   const satir = [];
   satir.push(`🏨 *${detail.name}*`);
@@ -131,29 +137,77 @@ function formatDetail(detail, rooms, guests) {
   if (detail.minPrice != null) satir.push(`💰 En ucuz oda: ${detail.minPrice} TL'den`);
   if (detail.address) satir.push(`📌 ${detail.address}`);
   if (detail.phoneNumber) satir.push(`📞 ${detail.phoneNumber}`);
-  if (detail.websiteUrl) satir.push(`🌐 ${detail.websiteUrl}`);
-  if (detail.description) satir.push(`\n📝 ${kisalt(detail.description, 240)}`);
-  if (detail.facilities) satir.push(`✨ ${kisalt(detail.facilities, 160)}`);
+  if (detail.description) satir.push(`\n📝 ${kisalt(detail.description, 200)}`);
 
-  // Odalar (ucuzdan pahalıya, ihtiyaca uyanlar ✅)
   satir.push('');
   if (!rooms || rooms.length === 0) {
-    satir.push('🛏️ Oda bilgisi bulunamadı.');
+    satir.push('🛏️ Bu otelde seçilebilir oda yok.');
+    satir.push('\n📋 Listeye dön: *liste* · 🔄 Yeni arama: *merhaba*');
   } else {
     satir.push('🛏️ *Odalar* (ucuzdan pahalıya):');
-    [...rooms]
-      .sort((a, b) => Number(a.pricePerNight) - Number(b.pricePerNight))
-      .slice(0, 6)
-      .forEach((o) => {
-        const uygun = o.capacity >= guests ? ' ✅' : '';
-        satir.push(`• ${o.roomType} (${o.capacity} kişilik) · ${o.pricePerNight} TL/gece${uygun}`);
-      });
+    rooms.forEach((o, i) => {
+      const uygun = o.capacity >= guests ? ' ✅' : '';
+      satir.push(`*${i + 1}.* ${o.roomType} (${o.capacity} kişilik) · ${o.pricePerNight} TL/gece${uygun}`);
+    });
     satir.push(`_(✅ = ${guests} kişilik ihtiyacına uygun)_`);
+    satir.push('\n👉 Rezervasyon için *oda numarası* yaz · 📋 Liste: *liste* · 🔄 *merhaba*');
   }
-
-  satir.push('');
-  satir.push('👉 Başka otel: *numara* · 📋 Listeye dön: *liste* · 🔄 Yeni arama: *merhaba*');
   return satir.join('\n');
+}
+
+// Oluşan rezervasyonu WhatsApp mesajına çevirir.
+function formatReservation(r) {
+  return (
+    `🎉 *Rezervasyon oluşturuldu!*\n\n` +
+    `🧾 No: ${r.id}\n` +
+    `🏨 ${r.hotelName}\n` +
+    `🛏️ ${r.roomType}${r.roomNumber ? ` (Oda ${r.roomNumber})` : ''}\n` +
+    `📅 ${r.checkIn} → ${r.checkOut} (${r.nights} gece)\n` +
+    `💰 Toplam: ${r.totalPrice} TL\n` +
+    `📌 Durum: ${r.status}\n\n` +
+    `Yeni arama için *merhaba* yaz.`
+  );
+}
+
+// "Rezervasyonlarım" listesini biçimlendirir.
+function formatReservationList(sonuc) {
+  if (!sonuc.ok) return '⚠️ Rezervasyonlar alınamadı, biraz sonra tekrar dener misin?';
+  const list = sonuc.reservations || [];
+  if (list.length === 0) return '📭 Henüz rezervasyonun yok.\nAramak için *merhaba* yaz.';
+  const satir = list
+    .map(
+      (r) =>
+        `🧾 *No ${r.id}* · ${r.hotelName}\n` +
+        `   ${r.roomType} · ${r.checkIn}→${r.checkOut} (${r.nights} gece) · ${r.totalPrice} TL · ${r.status}`,
+    )
+    .join('\n');
+  return `📋 *Rezervasyonların:*\n\n${satir}\n\nİptal için: *iptal <No>* (ör. iptal ${list[0].id})`;
+}
+
+// İptal sonucunu biçimlendirir.
+function formatCancel(sonuc, id) {
+  if (sonuc.ok) return `✅ Rezervasyon *No ${id}* iptal edildi.`;
+  if (sonuc.error === 'NOT_FOUND') {
+    return `😕 *No ${id}* bulunamadı (zaten iptal edilmiş ya da sana ait olmayabilir).`;
+  }
+  return '⚠️ İptal yapılamadı, biraz sonra tekrar dener misin?';
+}
+
+// Seçilen oda + kriterlerle rezervasyon ONAY ekranını hazırlar.
+function formatConfirm(session) {
+  const d = session.data;
+  const oda = session.selectedRoom;
+  const checkOut = cikisTarihiHesapla(d.checkIn, d.nights);
+  const tahmini = (Number(oda.pricePerNight) * d.nights).toFixed(2);
+  return (
+    `🧾 *Rezervasyon Onayı*\n\n` +
+    `🏨 ${session.detail.name}\n` +
+    `🛏️ ${oda.roomType} (${oda.capacity} kişilik)\n` +
+    `📅 ${d.checkIn} → ${checkOut} (${d.nights} gece)\n` +
+    `👥 ${d.guests} kişi\n` +
+    `💰 ~${tahmini} TL (${oda.pricePerNight} × ${d.nights} gece) — kesin fiyatı backend hesaplar\n\n` +
+    `Onaylıyor musun? *evet* / *hayır*`
+  );
 }
 
 async function handleMessage(userId, text) {
@@ -172,6 +226,17 @@ async function handleMessage(userId, text) {
   if (RESET_KOMUTLARI.includes(asciiFold(lower))) {
     resetSession(userId);
     return '🔄 Arama sıfırlandı. Yeni arama için *merhaba* yaz.';
+  }
+
+  // 3.5) GLOBAL REZERVASYON KOMUTLARI: her durakta çalışır (state'i bozmaz).
+  //      Not: bare "iptal" yukarıda RESET; "iptal <No>" ise rezervasyon iptali.
+  if (['rezervasyonlarim', 'rezervasyonlar', 'kayitlarim'].includes(asciiFold(lower))) {
+    return formatReservationList(await getMyReservations());
+  }
+  const iptalMatch = asciiFold(lower).match(/^iptal\s+(\d+)$/);
+  if (iptalMatch) {
+    const id = Number(iptalMatch[1]);
+    return formatCancel(await cancelReservation(id), id);
   }
 
   // 4) Kullanıcının BULUNDUĞU duraga göre davran (FSM'in kalbi)
@@ -301,17 +366,89 @@ async function handleMessage(userId, text) {
         return formatList(session.data, session.results, session.filters);
       }
 
-      // Numara ile DETAY (A şıkkı)
+      // Numara ile DETAY -> oda seçimine geç
       const secim = Number(input);
       if (Number.isInteger(secim) && secim >= 1 && secim <= session.results.hotels.length) {
         const hotel = session.results.hotels[secim - 1];
         const detaySonuc = await getHotelDetail(hotel.hotelCode);
         if (!detaySonuc.ok) return '⚠️ Otel detayı alınamadı, tekrar dener misin?';
-        return formatDetail(detaySonuc.detail, detaySonuc.rooms, session.data.guests);
+
+        // Gösterilecek odalar (ucuzdan pahalıya, ilk 6) — numaralar bununla eşleşir
+        const gosterilenOdalar = [...(detaySonuc.rooms || [])]
+          .sort((a, b) => Number(a.pricePerNight) - Number(b.pricePerNight))
+          .slice(0, 6);
+
+        session.detail = {
+          name: detaySonuc.detail.name,
+          hotelCode: hotel.hotelCode,
+          rooms: gosterilenOdalar,
+        };
+        session.selectedRoom = null;
+        session.step = STATES.SELECT_ROOM;
+        return formatDetail(detaySonuc.detail, gosterilenOdalar, session.data.guests);
       }
 
       // Anlaşılmadı -> yönlendir
       return `Anlamadım 🤔\n👉 Detay için *numara* (1-${session.results.hotels.length}), sonraki sayfa için *daha*, yeni arama için *merhaba* yaz.`;
+    }
+
+    // -- Otel detayı gösterildi: oda numarası bekleniyor --
+    case STATES.SELECT_ROOM: {
+      if (lower === 'merhaba' || lower === 'yeni') {
+        resetSession(userId);
+        getSession(userId).step = STATES.ASK_CITY;
+        return 'Yeni arama başlatalım! 👋\n\nHangi *şehirde* arıyorsun?';
+      }
+      if (lower === 'liste') {
+        session.step = STATES.RESULTS;
+        return formatList(session.data, session.results, session.filters);
+      }
+
+      const odalar = (session.detail && session.detail.rooms) || [];
+      const secim = Number(input);
+      if (Number.isInteger(secim) && secim >= 1 && secim <= odalar.length) {
+        session.selectedRoom = odalar[secim - 1];
+        session.step = STATES.CONFIRM_RESERVATION;
+        return formatConfirm(session);
+      }
+      return `Anlamadım 🤔\n👉 Rezervasyon için *oda numarası* (1-${odalar.length}), listeye dön *liste*, yeni arama *merhaba*.`;
+    }
+
+    // -- Rezervasyon onayı bekleniyor: evet/hayır --
+    case STATES.CONFIRM_RESERVATION: {
+      if (lower === 'merhaba' || lower === 'yeni') {
+        resetSession(userId);
+        getSession(userId).step = STATES.ASK_CITY;
+        return 'Yeni arama başlatalım! 👋\n\nHangi *şehirde* arıyorsun?';
+      }
+      if (['hayir', 'geri'].includes(asciiFold(lower))) {
+        session.selectedRoom = null;
+        session.step = STATES.SELECT_ROOM;
+        return 'İptal ettim. Oda seçimine döndük.\n👉 *oda numarası* yaz ya da *liste*.';
+      }
+      if (['evet', 'onayla', 'tamam'].includes(asciiFold(lower))) {
+        // Kesin onay alındı -> GERÇEK rezervasyon (WRITE).
+        const checkOut = cikisTarihiHesapla(session.data.checkIn, session.data.nights);
+        const sonuc = await reserve({
+          roomId: session.selectedRoom.id,
+          checkIn: session.data.checkIn,
+          checkOut,
+        });
+
+        if (!sonuc.ok) {
+          if (sonuc.error === 'AUTH_CONFIG_MISSING') {
+            return '⚠️ Test hesabı ayarlı değil (.env → RES_TEST_EMAIL / RES_TEST_PASSWORD).';
+          }
+          if (sonuc.error === 'NOT_AVAILABLE') {
+            return `😕 Bu oda bu tarihlerde uygun değil${sonuc.message ? ` (${sonuc.message})` : ''}.\nBaşka oda için *hayır*, yeni arama için *merhaba* yaz.`;
+          }
+          return '⚠️ Rezervasyon yapılamadı, biraz sonra tekrar dener misin? (*evet* / *hayır*)';
+        }
+
+        session.step = STATES.DONE; // rezervasyon tamam
+        return formatReservation(sonuc.reservation);
+      }
+      return 'Onaylamak için *evet*, vazgeçmek için *hayır* yaz.';
     }
 
     // -- Arama bitti (sonuç yok/hata): yeni arama isteğini karşıla --

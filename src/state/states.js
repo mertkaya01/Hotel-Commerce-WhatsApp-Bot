@@ -13,6 +13,8 @@ const STATES = {
   ASK_CHECKIN: 'ASK_CHECKIN', // kullanıcıdan GİRİŞ tarihi bekleniyor
   ASK_NIGHTS: 'ASK_NIGHTS', // kullanıcıdan KAÇ GECE bekleniyor
   RESULTS: 'RESULTS',       // liste gösterildi: numara(detay) / "daha"(sayfa) bekleniyor
+  SELECT_ROOM: 'SELECT_ROOM', // otel detayı gösterildi: oda numarası bekleniyor
+  CONFIRM_RESERVATION: 'CONFIRM_RESERVATION', // rezervasyon onayı bekleniyor (evet/hayır)
   DONE: 'DONE',             // arama bitti (sonuç yok/hata) - yeni arama bekleniyor
 };
 

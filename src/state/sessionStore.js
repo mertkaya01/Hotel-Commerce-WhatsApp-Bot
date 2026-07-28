@@ -18,6 +18,8 @@ function bosOturum() {
     data: {},          // toplanan kriterler: { city, guests, checkIn, nights }
     filters: {},       // aktif filtreler: { rating, minPrice, maxPrice }
     results: null,     // son gösterilen arama sayfası: { page, hotels, totalResults }
+    detail: null,      // açılan otel detayı: { name, hotelCode, rooms:[...] }
+    selectedRoom: null,// seçilen oda: { id, roomType, capacity, pricePerNight }
   };
 }
 
