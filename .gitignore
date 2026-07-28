@@ -1,0 +1,12 @@
+# Node.js bağımlılıkları (npm install ile tekrar üretilir, repoya konmaz)
+node_modules/
+
+# whatsapp-web.js oturum verisi (senin WhatsApp giriş bilgin - GİZLİ, asla paylaşma!)
+.wwebjs_auth/
+.wwebjs_cache/
+
+# Ortam değişkenleri (ileride API adresleri vb.)
+.env
+
+# Loglar
+*.log
