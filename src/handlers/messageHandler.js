@@ -245,12 +245,14 @@ function formatConfirm(session) {
   const checkOut = cikisTarihiHesapla(d.checkIn, d.nights);
   const tahmini = (Number(oda.pricePerNight) * d.nights).toFixed(2);
   return (
-    `🧾 *Rezervasyon Onayı*\n\n` +
+    `🧾 *REZERVASYON ÖZETİ*\n` +
+    `━━━━━━━━━━━━━━━\n` +
     `🏨 ${session.detail.name}\n` +
-    `🛏️ ${oda.roomType} (${oda.capacity} kişilik)\n` +
-    `📅 ${d.checkIn} → ${checkOut} (${d.nights} gece)\n` +
-    `👥 ${d.guests} kişi\n` +
-    `💰 ~${tahmini} TL (${oda.pricePerNight} × ${d.nights} gece) — kesin fiyatı backend hesaplar\n\n` +
+    `🛏️ ${oda.roomType} · ${oda.capacity} kişilik\n` +
+    `📅 ${d.checkIn} → ${checkOut}\n` +
+    `🌙 ${d.nights} gece · 👥 ${d.guests} kişi\n` +
+    `━━━━━━━━━━━━━━━\n` +
+    `💰 *Toplam: ${tahmini} TL*\n\n` +
     `Onaylıyor musun? *evet* / *hayır*`
   );
 }
